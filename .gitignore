@@ -1,0 +1,7 @@
+# dados locais, nunca versionar
+plan_cache.json
+widget.html
+widget.html.tmp
+server.log
+*.pyc
+__pycache__/

@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root{
+    /* herda o tema do app quando embutido; fora dele segue o tema do sistema */
+    --cs-accent: var(--accent, #d97757);
+    --cs-fg: var(--foreground, CanvasText);
+    --cs-mut: var(--muted-foreground, color-mix(in srgb, CanvasText 58%, Canvas));
+    --cs-bd: var(--border, color-mix(in srgb, CanvasText 20%, Canvas));
+  }
+  *{box-sizing:border-box}
+  body{margin:0;padding:0;color:var(--cs-fg);
+       font-family:var(--font-sans,"Segoe UI",system-ui,sans-serif);font-size:14px}
+  .num{font-family:ui-monospace,"JetBrains Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+  .card{border:1px solid var(--cs-bd);border-radius:14px;padding:18px 20px;background:var(--card,transparent)}
+  .top{display:flex;align-items:center;gap:9px;margin-bottom:16px}
+  .ttl{font-size:12px;letter-spacing:.09em;text-transform:uppercase;color:var(--cs-mut)}
+  .dot{width:7px;height:7px;border-radius:50%;background:#6fae7c;animation:p 2.4s ease-out infinite}
+  @keyframes p{0%{box-shadow:0 0 0 0 rgba(111,174,124,.55)}70%{box-shadow:0 0 0 8px rgba(111,174,124,0)}100%{box-shadow:0 0 0 0 rgba(111,174,124,0)}}
+  .dot.off{background:#7a756d;animation:none}
+  .stamp{font-size:11.5px;color:var(--cs-mut);margin-left:auto}
+
+  .lim{margin-bottom:15px}
+  .limtop{display:flex;align-items:baseline;gap:10px;margin-bottom:7px}
+  .limname{font-size:13px}
+  .limreset{font-size:11.5px;color:var(--cs-mut)}
+  .limpct{margin-left:auto;font-size:17px;font-weight:600;letter-spacing:-.02em}
+  .lim.big .limpct{font-size:34px;color:var(--cs-accent)}
+  .track{height:8px;border-radius:4px;background:color-mix(in srgb, CanvasText 14%, transparent);overflow:hidden}
+  .fill{height:100%;border-radius:4px;background:var(--cs-accent);transition:width .6s cubic-bezier(.2,.8,.2,1)}
+  .fill.warn{background:#d9a441}
+  .fill.hot{background:#cf5c4a}
+
+  .foot{display:flex;gap:26px;align-items:center;margin-top:16px;padding-top:14px;
+    border-top:1px solid var(--cs-bd);flex-wrap:wrap}
+  .m .k{font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--cs-mut)}
+  .m .v{font-size:16px;font-weight:600;margin-top:2px}
+  .warn{font-size:11.5px;color:var(--cs-mut);margin-top:12px;line-height:1.6}
+  button{font:inherit;font-size:12px;color:var(--cs-fg);background:transparent;
+    border:1px solid var(--cs-bd);border-radius:999px;padding:5px 12px;cursor:pointer}
+  button:active{transform:scale(.98)}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="top">
+    <span class="dot" id="dot"></span>
+    <span class="ttl" id="ttl">Plano Claude</span>
+    <span class="stamp" id="stamp"></span>
+  </div>
+
+  <div id="limits"></div>
+
+  <div class="foot">
+    <div class="m"><div class="k">Equivalente API hoje</div><div class="v num" id="today">$0</div></div>
+    <div class="m"><div class="k">7 dias</div><div class="v num" id="w7">$0</div></div>
+    <div class="m"><div class="k">30 dias</div><div class="v num" id="w30">$0</div></div>
+    <div class="m" style="margin-left:auto">
+      <button onclick="window.open('http://127.0.0.1:8791/','_blank')">Abrir painel completo</button>
+    </div>
+  </div>
+  <div class="warn" id="warn"></div>
+</div>
+
+<script>
+const BOOT = __BOOT__;
+const API = "http://127.0.0.1:8791/api/usage";
+const fmt = v => v >= 1000 ? "$"+v.toLocaleString("pt-BR",{maximumFractionDigits:0})
+               : v >= 100 ? "$"+v.toLocaleString("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1})
+               : "$"+v.toFixed(2).replace(".",",");
+const reset = iso => {
+  if(!iso) return "";
+  const s = (new Date(iso) - Date.now())/1000;
+  if (s <= 0) return "renovando";
+  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  return d > 0 ? `reseta em ${d}d ${h}h` : h > 0 ? `reseta em ${h}h ${m}min` : `reseta em ${m}min`;
+};
+
+function render(d, live){
+  const p = d.plan || {};
+  const lims = p.limits || [];
+  document.getElementById("ttl").textContent = p.account
+    ? `Plano ${p.account.type === "claude_team" ? "Claude Team" : p.account.type} \u00b7 ${p.account.org}`
+    : "Plano Claude";
+  document.getElementById("limits").innerHTML = lims.length ? lims.map((l,i)=>{
+    const pct = Math.max(0, Math.min(100, l.percent));
+    const cls = pct >= 85 ? "hot" : pct >= 60 ? "warn" : "";
+    return `<div class="lim ${i===0?"big":""}">
+      <div class="limtop">
+        <span class="limname">${l.label}</span>
+        <span class="limreset">${reset(l.resets_at)}</span>
+        <span class="limpct num">${pct.toFixed(1).replace(".",",")}%</span>
+      </div>
+      <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
+    </div>`;
+  }).join("") : `<div class="limreset">Consumo do plano indisponivel. ${p.error ? String(p.error).replace(/</g,"&lt;") : ""}</div>`;
+
+  document.getElementById("today").textContent = fmt(d.totals.today);
+  document.getElementById("w7").textContent = fmt(d.totals.last7);
+  document.getElementById("w30").textContent = fmt(d.totals.last30);
+
+  const t = new Date(d.generated_at*1000).toLocaleTimeString("pt-BR");
+  document.getElementById("dot").className = "dot" + (live?"":" off");
+  document.getElementById("stamp").textContent = live ? "ao vivo, "+t : "congelado em "+t;
+  document.getElementById("warn").innerHTML = live
+    ? "Os percentuais vem da sua conta Anthropic, o mesmo numero do comando /usage. Os valores em dolar sao o equivalente em API sobre os tokens reais: no plano Team eles ja estao dentro da assinatura."
+    : "Servidor local parado, mostrando o ultimo retrato. Para voltar ao tempo real abra o atalho Claude Spend.";
+}
+
+let falhas = 0;
+async function tick(){
+  try{
+    const r = await fetch(API,{cache:"no-store"});
+    render(await r.json(), true);
+    falhas = 0;
+  }catch(e){
+    // sem acesso direto ao servidor: o arquivo em disco e reescrito a cada 60s,
+    // entao recarregar a pagina traz dados novos mesmo assim
+    render(BOOT, false);
+    if (++falhas === 2) setTimeout(()=>location.reload(), 60000);
+  }
+}
+tick(); setInterval(tick, 5000);
+</script>
+</body>
+</html>

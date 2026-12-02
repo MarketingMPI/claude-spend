@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Claude Spend</title>
+<style>
+  :root{
+    --bg:#141312;
+    --panel:#1b1a18;
+    --line:#2b2926;
+    --ink:#f0eee6;
+    --mut:#8d8982;
+    --accent:#d97757;
+    --accent-soft:#8a4b35;
+    --ok:#6fae7c;
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    background:var(--bg);color:var(--ink);
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif;
+    font-size:15px;line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  .num{font-family:ui-monospace,"JetBrains Mono","Cascadia Mono",Consolas,monospace;font-variant-numeric:tabular-nums}
+  .wrap{max-width:1180px;margin:0 auto;padding:28px 24px 64px}
+
+  header{display:flex;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:26px}
+  h1{font-size:19px;font-weight:600;letter-spacing:-.01em;margin:0}
+  .live{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--mut)}
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(111,174,124,.6)}
+  .dot.on{animation:pulse 2.4s ease-out infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(111,174,124,.55)}70%{box-shadow:0 0 0 9px rgba(111,174,124,0)}100%{box-shadow:0 0 0 0 rgba(111,174,124,0)}}
+  .spacer{flex:1}
+  .since{font-size:12.5px;color:var(--mut)}
+
+  /* bloco principal */
+  .headline{display:grid;grid-template-columns:minmax(260px,1.15fr) repeat(3,minmax(120px,.62fr));gap:0;
+    border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;background:var(--panel)}
+  .cell{padding:20px 22px;border-right:1px solid var(--line)}
+  .cell:last-child{border-right:0}
+  .cell .k{font-size:11.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.09em;margin-bottom:10px}
+  .big{font-size:52px;line-height:1;font-weight:600;letter-spacing:-.03em;color:var(--accent)}
+  .big .cents{font-size:26px;color:var(--accent-soft)}
+  .mid{font-size:25px;line-height:1.1;font-weight:600;letter-spacing:-.02em}
+  .delta{font-size:12.5px;color:var(--mut);margin-top:9px}
+  .delta b{color:var(--ink);font-weight:600}
+
+  section{margin-top:22px}
+  .panel{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:20px 22px}
+  .ptitle{font-size:12.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.09em;margin-bottom:16px;display:flex;align-items:baseline;gap:10px}
+  .ptitle span{text-transform:none;letter-spacing:0;font-size:12px}
+
+  /* grafico */
+  #chart{width:100%;height:190px;display:block;overflow:visible}
+  .bar{fill:var(--accent-soft);transition:fill .15s}
+  .bar.hot{fill:var(--accent)}
+  .bar:hover{fill:#f0916d}
+  .gl{stroke:var(--line);stroke-width:1}
+  .glab{fill:var(--mut);font-size:10.5px;font-family:ui-monospace,monospace}
+  #tip{position:fixed;pointer-events:none;background:#000;border:1px solid var(--line);border-radius:8px;
+    padding:7px 10px;font-size:12.5px;opacity:0;transition:opacity .12s;z-index:9;white-space:nowrap}
+
+  .cols{display:grid;grid-template-columns:1.25fr 1fr;gap:22px;margin-top:22px}
+  @media(max-width:900px){.cols{grid-template-columns:1fr}.headline{grid-template-columns:1fr 1fr}.cell{border-bottom:1px solid var(--line)}}
+
+  /* modelos */
+  .mrow{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center;padding:9px 0}
+  .mrow + .mrow{border-top:1px solid var(--line)}
+  .mname{font-size:13.5px}
+  .mbar{height:4px;border-radius:2px;background:var(--accent);margin-top:7px;min-width:2px}
+  .mcost{font-size:14px;font-weight:600}
+  .msub{font-size:11.5px;color:var(--mut)}
+
+  /* tokens */
+  .tgrid{display:grid;grid-template-columns:1fr 1fr;gap:18px 14px}
+  .tk{font-size:11.5px;color:var(--mut);letter-spacing:.06em;text-transform:uppercase}
+  .tv{font-size:22px;font-weight:600;letter-spacing:-.02em;margin-top:3px}
+
+  /* sessoes */
+  .srow{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px 0;font-size:13.5px}
+  .srow + .srow{border-top:1px solid var(--line)}
+  .sdot{width:6px;height:6px;border-radius:50%;background:#3a3733}
+  .sdot.live{background:var(--ok)}
+  .stitle{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .smeta{font-size:11.5px;color:var(--mut)}
+  .scost{font-weight:600}
+
+  /* consumo do plano */
+  .secTitle{font-size:11.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.09em;margin:0 0 10px 2px}
+  .lim{padding:14px 0}
+  .lim + .lim{border-top:1px solid var(--line)}
+  .limtop{display:flex;align-items:baseline;gap:10px;margin-bottom:9px}
+  .limname{font-size:14px}
+  .limpct{margin-left:auto;font-size:22px;font-weight:600;letter-spacing:-.02em}
+  .limreset{font-size:12px;color:var(--mut)}
+  .track{height:9px;border-radius:5px;background:#2b2926;overflow:hidden}
+  .fill{height:100%;border-radius:5px;background:var(--accent);transition:width .6s cubic-bezier(.2,.8,.2,1)}
+  .fill.warn{background:#d9a441}
+  .fill.hot{background:#cf5c4a}
+  .badge{font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--bg);
+    background:var(--accent);border-radius:999px;padding:2px 8px;font-weight:600}
+  footer{margin-top:28px;font-size:12px;color:var(--mut);line-height:1.7}
+  .flash{animation:flash .9s ease-out}
+  @keyframes flash{0%{color:#ffd9c8}100%{}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Claude Spend</h1>
+    <div class="live"><span class="dot on" id="dot"></span><span id="livetxt">conectando</span></div>
+    <div class="spacer"></div>
+    <div class="since" id="since"></div>
+  </header>
+
+  <section class="panel" id="planPanel" style="margin-bottom:22px">
+    <div class="ptitle">Consumo do plano <span id="planSub"></span></div>
+    <div id="planLimits"></div>
+  </section>
+
+  <div class="secTitle">Equivalente em API, para dimensionar o uso</div>
+  <div class="headline">
+    <div class="cell">
+      <div class="k">Gasto de hoje</div>
+      <div class="big num" id="today">$0</div>
+      <div class="delta" id="todayDelta"></div>
+    </div>
+    <div class="cell">
+      <div class="k">7 dias</div>
+      <div class="mid num" id="w7">$0</div>
+      <div class="delta" id="w7sub"></div>
+    </div>
+    <div class="cell">
+      <div class="k">30 dias</div>
+      <div class="mid num" id="w30">$0</div>
+      <div class="delta" id="w30sub"></div>
+    </div>
+    <div class="cell">
+      <div class="k">Acumulado</div>
+      <div class="mid num" id="all">$0</div>
+      <div class="delta" id="allsub"></div>
+    </div>
+  </div>
+
+  <section class="panel" id="chartPanel">
+    <div class="ptitle">Gasto por dia <span id="chartsub"></span></div>
+    <svg id="chart" preserveAspectRatio="none"></svg>
+  </section>
+
+  <div class="cols" id="cols">
+    <section class="panel">
+      <div class="ptitle">Por modelo</div>
+      <div id="models"></div>
+    </section>
+    <section class="panel">
+      <div class="ptitle">Volume de tokens</div>
+      <div class="tgrid">
+        <div><div class="tk">Entrada</div><div class="tv num" id="tin">0</div></div>
+        <div><div class="tk">Saida</div><div class="tv num" id="tout">0</div></div>
+        <div><div class="tk">Cache lido</div><div class="tv num" id="tcr">0</div></div>
+        <div><div class="tk">Cache escrito</div><div class="tv num" id="tcw">0</div></div>
+        <div><div class="tk">Raciocinio</div><div class="tv num" id="trs">0</div></div>
+        <div><div class="tk">Chamadas de API</div><div class="tv num" id="tcalls">0</div></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel" id="sessPanel" style="margin-top:22px">
+    <div class="ptitle">Sessoes recentes <span id="sesssub"></span></div>
+    <div id="sessions"></div>
+  </section>
+
+  <div class="panel" id="semDados" style="display:none">
+    <div class="ptitle">Historico local</div>
+    <div class="limreset">Nenhuma sessao encontrada nesta maquina. O consumo do plano acima vem da
+    sua conta Anthropic e funciona de qualquer jeito. O detalhamento por dia, modelo e sessao
+    aparece quando o Hermes rodar aqui, porque e ele quem registra os tokens de cada chamada.</div>
+  </div>
+
+  <footer id="foot"></footer>
+</div>
+<div id="tip"></div>
+
+<script>
+const fmt = (v) => {
+  if (v >= 1000) return "$" + v.toLocaleString("pt-BR",{maximumFractionDigits:0});
+  if (v >= 100) return "$" + v.toLocaleString("pt-BR",{minimumFractionDigits:1,maximumFractionDigits:1});
+  return "$" + v.toFixed(2).replace(".",",");
+};
+const fmtBig = (v) => {
+  const [a,b] = v.toFixed(2).split(".");
+  return `$${Number(a).toLocaleString("pt-BR")}<span class="cents">,${b}</span>`;
+};
+const tokens = (n) => n >= 1e9 ? (n/1e9).toFixed(2)+"B" : n >= 1e6 ? (n/1e6).toFixed(1)+"M" : n >= 1e3 ? (n/1e3).toFixed(1)+"k" : String(n);
+const ago = (ts) => {
+  const s = Date.now()/1000 - ts;
+  if (s < 90) return "agora";
+  if (s < 3600) return Math.round(s/60)+" min";
+  if (s < 86400) return Math.round(s/3600)+" h";
+  return Math.round(s/86400)+" d";
+};
+
+let prev = {};
+function setVal(id, val, html){
+  const el = document.getElementById(id);
+  const next = html || fmt(val);
+  if (el.innerHTML !== next){
+    el.innerHTML = next;
+    if (prev[id] !== undefined && val > prev[id] + 1e-6){
+      el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+    }
+  }
+  prev[id] = val;
+}
+
+function drawChart(series){
+  const svg = document.getElementById("chart");
+  const W = svg.clientWidth || 900, H = 190, pad = {t:8,r:4,b:18,l:40};
+  const max = Math.max(...series.map(d=>d.cost), 1);
+  const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
+  const bw = iw / series.length;
+  const today = series[series.length-1].day;
+  let g = "";
+  // linhas de grade
+  for (let i=0;i<=2;i++){
+    const y = pad.t + ih - (ih*i/2);
+    const v = max*i/2;
+    g += `<line class="gl" x1="${pad.l}" y1="${y}" x2="${W-pad.r}" y2="${y}"/>`;
+    g += `<text class="glab" x="0" y="${y+3}">${v>=100?("$"+v.toFixed(0)):("$"+v.toFixed(1))}</text>`;
+  }
+  series.forEach((d,i)=>{
+    const h = Math.max(d.cost>0?1.5:0, ih * d.cost/max);
+    const x = pad.l + i*bw + bw*0.16, y = pad.t + ih - h;
+    g += `<rect class="bar ${d.day===today?"hot":""}" x="${x}" y="${y}" width="${bw*0.68}" height="${h}" rx="1.5"
+      data-d="${d.day}" data-c="${d.cost}"/>`;
+    const ultimo = i === series.length-1;
+    const colide = ultimo && (series.length-1) % 7 < 3;   // evita rotulo em cima do anterior
+    if ((i % 7 === 0 && !colide) || (ultimo && !colide) || (i % 7 === 0 && !ultimo)){
+      const [,m,dd] = d.day.split("-");
+      g += `<text class="glab" x="${x}" y="${H-5}">${dd}/${m}</text>`;
+    }
+  });
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.innerHTML = g;
+  const tip = document.getElementById("tip");
+  svg.querySelectorAll(".bar").forEach(b=>{
+    b.addEventListener("mousemove", e=>{
+      const [y,m,d] = b.dataset.d.split("-");
+      tip.innerHTML = `<b class="num">${fmt(Number(b.dataset.c))}</b> <span style="color:#8d8982">em ${d}/${m}</span>`;
+      tip.style.left = (e.clientX+14)+"px"; tip.style.top = (e.clientY-34)+"px"; tip.style.opacity = 1;
+    });
+    b.addEventListener("mouseleave", ()=> tip.style.opacity = 0);
+  });
+}
+
+const emBreve = (iso) => {
+  if(!iso) return "";
+  const s = (new Date(iso) - Date.now())/1000;
+  if (s <= 0) return "renovando";
+  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  if (d > 0) return `reseta em ${d}d ${h}h`;
+  if (h > 0) return `reseta em ${h}h ${m}min`;
+  return `reseta em ${m}min`;
+};
+
+function renderPlan(p){
+  const box = document.getElementById("planLimits");
+  if (!p || p.error || !(p.limits||[]).length){
+    document.getElementById("planSub").textContent = "";
+    box.innerHTML = `<div class="limreset">Nao consegui ler o consumo do plano agora. ${p && p.error ? String(p.error).replace(/</g,"&lt;") : ""}</div>`;
+    return;
+  }
+  const a = p.account;
+  const idade = p.stale_s > 90
+    ? ` · leitura de ${Math.round(p.stale_s/60)} min atras`
+    : "";
+  document.getElementById("planSub").textContent = (a
+    ? `${a.org} · ${a.type === "claude_team" ? "Claude Team" : a.type} · ${a.email}`
+    : "") + idade;
+  box.innerHTML = p.limits.map(l=>{
+    const pct = Math.max(0, Math.min(100, l.percent));
+    const cls = pct >= 85 ? "hot" : pct >= 60 ? "warn" : "";
+    return `
+      <div class="lim">
+        <div class="limtop">
+          <span class="limname">${l.label}</span>
+          ${l.active ? '<span class="badge">em uso</span>' : ''}
+          <span class="limreset">${emBreve(l.resets_at)}</span>
+          <span class="limpct num">${pct.toFixed(1).replace(".",",")}%</span>
+        </div>
+        <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
+      </div>`;
+  }).join("");
+}
+
+function render(d){
+  renderPlan(d.plan);
+  const semHistorico = !d.totals.all;
+  document.querySelectorAll(".secTitle, .headline, #chartPanel, #cols, #sessPanel")
+    .forEach(el => el.style.display = semHistorico ? "none" : "");
+  document.getElementById("semDados").style.display = semHistorico ? "" : "none";
+  setVal("today", d.totals.today, fmtBig(d.totals.today));
+  setVal("w7", d.totals.last7);
+  setVal("w30", d.totals.last30);
+  setVal("all", d.totals.all);
+
+  const y = d.totals.yesterday;
+  const diff = y > 0 ? ((d.totals.today - y)/y*100) : null;
+  document.getElementById("todayDelta").innerHTML =
+    `ontem <b class="num">${fmt(y)}</b>` + (diff!==null ? ` &middot; ${diff>=0?"+":""}${diff.toFixed(0)}%` : "") +
+    ` &middot; ultima hora <b class="num">${fmt(d.rate.hour)}</b>`;
+  document.getElementById("w7sub").innerHTML = `media <b class="num">${fmt(d.totals.last7/7)}</b>/dia`;
+  document.getElementById("w30sub").innerHTML = `projecao do mes <b class="num">${fmt(d.totals.projection)}</b>`;
+  document.getElementById("allsub").innerHTML = `${d.sessions_count} sessoes &middot; mes atual <b class="num">${fmt(d.totals.month)}</b>`;
+
+  const since = new Date(d.tracking_since*1000);
+  document.getElementById("since").textContent =
+    "registros desde " + since.toLocaleDateString("pt-BR",{day:"2-digit",month:"short",year:"numeric"});
+  document.getElementById("chartsub").textContent = "ultimos 45 dias, custo rateado pelo tempo de uso";
+
+  drawChart(d.series);
+
+  const top = d.models.filter(m=>m.cost>0.01).slice(0,7);
+  const mx = Math.max(...top.map(m=>m.cost),1);
+  document.getElementById("models").innerHTML = top.map(m=>`
+    <div class="mrow">
+      <div>
+        <div class="mname">${m.model}</div>
+        <div class="mbar" style="width:${Math.max(2,(m.cost/mx)*100)}%"></div>
+      </div>
+      <div style="text-align:right">
+        <div class="mcost num">${fmt(m.cost)}</div>
+        <div class="msub num">${m.calls.toLocaleString("pt-BR")} calls</div>
+      </div>
+    </div>`).join("");
+
+  document.getElementById("tin").textContent = tokens(d.tokens.input);
+  document.getElementById("tout").textContent = tokens(d.tokens.output);
+  document.getElementById("tcr").textContent = tokens(d.tokens.cache_read);
+  document.getElementById("tcw").textContent = tokens(d.tokens.cache_write);
+  document.getElementById("trs").textContent = tokens(d.tokens.reasoning);
+  document.getElementById("tcalls").textContent = d.calls.toLocaleString("pt-BR");
+
+  const liveN = d.recent.filter(s=>s.live).length;
+  document.getElementById("sesssub").textContent = liveN ? `${liveN} ativa${liveN>1?"s":""} agora` : "";
+  document.getElementById("sessions").innerHTML = d.recent.map(s=>`
+    <div class="srow">
+      <span class="sdot ${s.live?"live":""}"></span>
+      <div>
+        <div class="stitle">${s.title.replace(/</g,"&lt;")}</div>
+        <div class="smeta">${s.models.join(", ")} &middot; perfil ${s.profile} &middot; ha ${ago(s.last)}</div>
+      </div>
+      <div style="text-align:right">
+        <div class="scost num">${fmt(s.cost)}</div>
+        <div class="smeta num">${s.calls} calls</div>
+      </div>
+    </div>`).join("");
+
+  document.getElementById("foot").innerHTML =
+    `<b>Consumo do plano</b> vem direto da sua conta Claude Team, o mesmo numero que o comando /usage mostra:
+     percentual da janela de 5 horas e do limite semanal, compartilhado por toda a organizacao.
+     <br><b>Equivalente em API</b> e um calculo local sobre os tokens reais de cada chamada, usando a tabela
+     de precos publica da Anthropic. Nao e cobranca: no plano Team o valor ja esta na assinatura.
+     Serve para comparar dias, modelos e sessoes.
+     <br>Fontes: endpoint de uso da conta Anthropic e os bancos state.db do Hermes. Atualiza a cada 5 segundos.`;
+
+  const dot = document.getElementById("dot");
+  dot.classList.add("on");
+  document.getElementById("livetxt").textContent =
+    "ao vivo &middot; " .replace("&middot;","·") + new Date(d.generated_at*1000).toLocaleTimeString("pt-BR");
+}
+
+async function tick(){
+  try{
+    const r = await fetch("/api/usage", {cache:"no-store"});
+    render(await r.json());
+  }catch(e){
+    document.getElementById("dot").classList.remove("on");
+    document.getElementById("livetxt").textContent = "sem conexao com o servidor";
+  }
+}
+tick(); setInterval(tick, 5000);
+let t; addEventListener("resize", ()=>{clearTimeout(t); t=setTimeout(tick,150);});
+</script>
+</body>
+</html>
