@@ -50,10 +50,16 @@ def day_key(ts):
 
 
 def collect():
-    """Le todos os bancos e devolve linhas de uso normalizadas."""
+    """Le todos os bancos e devolve linhas de uso normalizadas.
+
+    Tambem monta o perfil de atividade de cada sessao (mensagens por dia), que
+    e o peso usado para distribuir o custo. Sem isso, uma sessao de semanas
+    teria o custo espalhado igualmente por dias em que nada aconteceu.
+    """
     rows = []
     sessions = {}
     errors = []
+    atividade = {}
     for profile, path in db_paths():
         try:
             con = connect_ro(path)
@@ -103,41 +109,55 @@ def collect():
                     cur["calls"] += d["api_call_count"] or 0
                     cur["last"] = max(cur["last"], d["last_seen"])
                     cur["first"] = min(cur["first"], d["first_seen"])
+            for r in con.execute(
+                """
+                SELECT session_id,
+                       strftime('%Y-%m-%d', timestamp, 'unixepoch', 'localtime') AS dia,
+                       COUNT(*) AS n
+                  FROM messages
+                 WHERE role = 'assistant'
+                 GROUP BY session_id, dia
+                """
+            ):
+                atividade.setdefault(r["session_id"], {})[r["dia"]] = r["n"]
         except Exception as e:
             errors.append(f"{profile}: {e}")
         finally:
             con.close()
-    return rows, sessions, errors
+    return rows, sessions, errors, atividade
 
 
-def spread_by_day(row, buckets):
-    """Distribui o custo da linha pelos dias entre first_seen e last_seen.
+def spread_by_day(row, buckets, atividade=None):
+    """Distribui o custo da linha pelos dias em que a sessao realmente rodou.
 
-    Uma linha de uso agrega varias chamadas ao longo da sessao. Jogar tudo no
-    dia final inflaria aquele dia, entao o custo e rateado proporcionalmente
-    pelo tempo coberto em cada dia.
+    O peso de cada dia e o numero de respostas do assistente naquele dia. Um
+    rateio por tempo decorrido estaria errado: uma sessao reaberta ao longo de
+    semanas receberia custo em todos os dias do intervalo, inclusive nos dias
+    parados. Sem perfil de atividade, o custo vai para o ultimo dia visto, que
+    e onde a chamada de fato aconteceu.
     """
     cost = row["estimated_cost_usd"] or 0.0
     if cost <= 0:
         return
     a, b = row["first_seen"], row["last_seen"]
-    if b <= a:
-        buckets[day_key(b)] = buckets.get(day_key(b), 0.0) + cost
-        return
-    span = b - a
-    cur = a
-    while cur < b:
-        d = datetime.fromtimestamp(cur)
-        next_midnight = (d.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)).timestamp()
-        seg_end = min(next_midnight, b)
-        k = d.strftime("%Y-%m-%d")
-        buckets[k] = buckets.get(k, 0.0) + cost * (seg_end - cur) / span
-        cur = seg_end
+    dia_ini, dia_fim = day_key(a), day_key(b)
+
+    pesos = {}
+    if atividade:
+        perfil = atividade.get(row["session_id"]) or {}
+        pesos = {d: n for d, n in perfil.items() if dia_ini <= d <= dia_fim and n > 0}
+
+    total = sum(pesos.values())
+    if total > 0:
+        for d, n in pesos.items():
+            buckets[d] = buckets.get(d, 0.0) + cost * n / total
+    else:
+        buckets[dia_fim] = buckets.get(dia_fim, 0.0) + cost
 
 
 def build_payload():
     now = time.time()
-    rows_todas, sessions, errors = collect()
+    rows_todas, sessions, errors, atividade = collect()
     rows = [r for r in rows_todas if r.get("anthropic")]
 
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
@@ -146,7 +166,7 @@ def build_payload():
 
     daily = {}
     for r in rows:
-        spread_by_day(r, daily)
+        spread_by_day(r, daily, atividade)
 
     def window_cost(start, end=None):
         end = end if end is not None else now + 1

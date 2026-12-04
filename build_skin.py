@@ -62,8 +62,8 @@ def build():
     A("[MeasureData]"); A("Measure=WebParser")
     A("URL=http://127.0.0.1:8791/api/rainmeter"); A("UpdateRate=10")
     A(f"RegExp=(?siU){regexp}")
-    A('OnConnectErrorAction=[!SetOption MeterSessPct Text "offline"]'
-      '[!SetOption MeterSessCap Text "painel local nao esta rodando"][!UpdateMeter *][!Redraw]')
+    A("OnConnectErrorAction=[!ShowMeter MeterAviso][!HideMeter MeterSessCap][!UpdateMeter *][!Redraw]")
+    A("FinishAction=[!HideMeter MeterAviso][!ShowMeter MeterSessCap][!UpdateMeter *][!Redraw]")
     A("")
     for i, nome in enumerate(CAMPOS, 1):
         A(f"[Measure{nome}]"); A("Measure=WebParser"); A("URL=[MeasureData]")
@@ -96,6 +96,9 @@ def build():
     A("[MeterSessCap]"); A("Meter=String"); A("X=14"); A("Y=86")
     A("FontFace=#Fonte#"); A("FontSize=8"); A("FontColor=#Dim#"); A("AntiAlias=1")
     A("Text=sessao de 5 horas"); A("")
+    A("[MeterAviso]"); A("Meter=String"); A("X=14"); A("Y=86"); A("Hidden=1")
+    A("FontFace=#Fonte#"); A("FontSize=8"); A("FontColor=207,92,74")
+    A("AntiAlias=1"); A("Text=sem conexao com o painel local"); A("")
 
     A("[MeterWeekPct]"); A("Meter=String"); A("MeasureName=MeasureWeek"); A("X=14"); A("Y=108")
     A("FontFace=#Fonte#"); A("FontSize=13"); A("FontColor=#Ink#"); A("StringStyle=Bold")
@@ -113,7 +116,7 @@ def build():
     A("Shape=Rectangle 14,152,222,1 | Fill Color #Borda# | StrokeWidth 0"); A("")
     A("[MeterApiLbl]"); A("Meter=String"); A("X=14"); A("Y=160")
     A("FontFace=#Fonte#"); A("FontSize=7.5"); A("FontColor=#Dim#"); A("AntiAlias=1")
-    A("Text=EQUIVALENTE EM API, ULTIMOS 14 DIAS"); A("")
+    A("Text=USO DA ASSINATURA, SE FOSSE API"); A("")
     base_y, alt, larg, passo, x0 = 206, 26, 11, 16, 14
     for i in range(1, 15):
         A(f"[MeterBar{i}]"); A("Meter=Bar"); A(f"MeasureName=ValD{i}")

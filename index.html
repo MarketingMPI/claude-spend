@@ -127,7 +127,7 @@
     <div id="gptLimits"></div>
   </section>
 
-  <div class="secTitle">Equivalente em API, para dimensionar o uso</div>
+  <div class="secTitle">Uso da assinatura, convertido a preco de API (nao e fatura)</div>
   <div class="headline">
     <div class="cell">
       <div class="k">Gasto de hoje</div>
@@ -397,9 +397,13 @@ function render(d){
   document.getElementById("foot").innerHTML =
     `<b>Consumo do plano</b> vem direto da sua conta Claude Team, o mesmo numero que o comando /usage mostra:
      percentual da janela de 5 horas e do limite semanal, compartilhado por toda a organizacao.
-     <br><b>Equivalente em API</b> e um calculo local sobre os tokens reais de cada chamada, usando a tabela
-     de precos publica da Anthropic. Nao e cobranca: no plano Team o valor ja esta na assinatura.
-     Serve para comparar dias, modelos e sessoes.
+     <br><b>Uso da assinatura convertido a preco de API</b> e um calculo local sobre os tokens reais de cada
+     chamada feita por Claude Code e Hermes, usando a tabela de precos publica da Anthropic.
+     <b>Nao aparece e nao tem relacao com a fatura do Console</b>: o Console cobra apenas chaves de API
+     (<code>sk-ant-...</code>), e tudo que passa pela assinatura ja esta pago nela. Este numero serve para
+     comparar dias, modelos e sessoes entre si, e para dimensionar quanto custaria migrar para API.
+     O custo de cada sessao e distribuido pelos dias em que ela realmente rodou, com peso no numero de
+     respostas daquele dia.
      <br>O plano ChatGPT nao expoe preco por token, entao ali o volume aparece em numero de chamadas, nao em dolar.<br>Fontes: endpoints de uso das contas Anthropic e OpenAI, e os bancos state.db do Hermes. Atualiza a cada 5 segundos.`;
 
   const dot = document.getElementById("dot");
