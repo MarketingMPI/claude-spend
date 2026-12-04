@@ -9,6 +9,7 @@ Uso:  python server.py [--port 8777] [--host 127.0.0.1]
 """
 
 import argparse
+import base64
 import glob
 import json
 import os
@@ -76,12 +77,13 @@ def collect():
                 d["profile"] = profile
                 if not d.get("first_seen") or not d.get("last_seen"):
                     continue
-                # so conta o que roda na conta Anthropic
-                if d.get("provider") != "anthropic" and not str(d.get("model", "")).startswith("claude"):
-                    continue
+                d["anthropic"] = d.get("provider") == "anthropic" or str(d.get("model", "")).startswith("claude")
+                d["openai"] = "openai" in (d.get("provider") or "") or str(d.get("model", "")).startswith("gpt")
                 rows.append(d)
                 sid = d["session_id"]
                 cur = sessions.get(sid)
+                if not d["anthropic"]:
+                    continue
                 cost = d["estimated_cost_usd"] or 0.0
                 if cur is None:
                     sessions[sid] = {
@@ -135,7 +137,8 @@ def spread_by_day(row, buckets):
 
 def build_payload():
     now = time.time()
-    rows, sessions, errors = collect()
+    rows_todas, sessions, errors = collect()
+    rows = [r for r in rows_todas if r.get("anthropic")]
 
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
     yesterday = today - 86400
@@ -243,9 +246,39 @@ def build_payload():
     month_cost = window_cost(month_start)
     projection = month_cost / days_elapsed * days_in_month if days_elapsed > 0.2 else month_cost
 
+    # GPT: nao ha preco por token no plano ChatGPT, entao medimos volume
+    gpt_rows = [r for r in rows_todas if r.get("openai")]
+    gpt_dias = {}
+    gpt_tokens = 0
+    gpt_calls = 0
+    gpt_modelos = {}
+    for r in gpt_rows:
+        n = r["api_call_count"] or 0
+        gpt_calls += n
+        gpt_tokens += (r["input_tokens"] or 0) + (r["output_tokens"] or 0)
+        gpt_modelos[r["model"]] = gpt_modelos.get(r["model"], 0) + n
+        k = day_key(r["last_seen"])
+        gpt_dias[k] = gpt_dias.get(k, 0) + n
+    gpt_serie = []
+    for i in range(13, -1, -1):
+        dia = datetime.fromtimestamp(today - i * 86400).strftime("%Y-%m-%d")
+        gpt_serie.append({"day": dia, "calls": gpt_dias.get(dia, 0)})
+    hoje_key = datetime.fromtimestamp(today).strftime("%Y-%m-%d")
+    gpt_local = {
+        "calls_today": gpt_dias.get(hoje_key, 0),
+        "calls_7d": sum(d["calls"] for d in gpt_serie[-7:]),
+        "calls_all": gpt_calls,
+        "tokens_all": gpt_tokens,
+        "series": gpt_serie,
+        "models": sorted(({"model": m, "calls": c} for m, c in gpt_modelos.items()),
+                         key=lambda x: -x["calls"])[:6],
+    }
+
     return {
         "generated_at": now,
         "plan": plan_cached(),
+        "gpt": gpt_cached(),
+        "gpt_local": gpt_local,
         "totals": {
             "today": round(window_cost(today), 4),
             "yesterday": round(window_cost(yesterday, today), 4),
@@ -500,6 +533,166 @@ def plan_cached():
     return _PLAN["data"]
 
 
+_GPT = {"at": 0.0, "data": None, "good": None, "good_at": 0.0, "cooldown_until": 0.0}
+GPT_CACHE_FILE = os.path.join(HERE, "gpt_cache.json")
+
+
+def load_gpt_cache():
+    try:
+        with open(GPT_CACHE_FILE, encoding="utf-8") as f:
+            c = json.load(f)
+        _GPT["good"] = c.get("good")
+        _GPT["good_at"] = c.get("good_at", 0.0)
+        _GPT["cooldown_until"] = c.get("cooldown_until", 0.0)
+    except Exception:
+        pass
+
+
+def save_gpt_cache():
+    try:
+        tmp = GPT_CACHE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"good": _GPT["good"], "good_at": _GPT["good_at"],
+                       "cooldown_until": _GPT["cooldown_until"]}, f)
+        os.replace(tmp, GPT_CACHE_FILE)
+    except Exception:
+        pass
+
+
+def codex_token():
+    """Token OAuth do ChatGPT, do Hermes ou do Codex CLI."""
+    try:
+        with open(os.path.join(HERMES, "auth.json"), encoding="utf-8") as f:
+            auth = json.load(f)
+        for c in auth.get("credential_pool", {}).get("openai-codex", []):
+            if c.get("access_token"):
+                return c["access_token"]
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(os.path.expanduser("~"), ".codex", "auth.json"), encoding="utf-8") as f:
+            c = json.load(f)
+        return (c.get("tokens") or {}).get("access_token")
+    except Exception:
+        pass
+    return None
+
+
+def conta_do_token(tok):
+    """O JWT do ChatGPT ja carrega plano, email e id da conta."""
+    try:
+        corpo = tok.split(".")[1]
+        corpo += "=" * (-len(corpo) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(corpo))
+        auth = claims.get("https://api.openai.com/auth", {}) or {}
+        return {
+            "email": claims.get("email"),
+            "plan": auth.get("chatgpt_plan_type"),
+            "account_id": auth.get("chatgpt_account_id"),
+        }
+    except Exception:
+        return {}
+
+
+def fetch_gpt():
+    """Consumo do plano ChatGPT, a mesma fonte que o Codex usa.
+
+    primary_window e a janela de 5 horas, secondary_window a semanal.
+    """
+    import urllib.error
+    import urllib.request
+
+    agora = time.time()
+
+    def com_idade(base):
+        if not base:
+            return None
+        d = dict(base)
+        d["stale_s"] = round(agora - _GPT["good_at"], 1)
+        return d
+
+    if agora < _GPT["cooldown_until"]:
+        velho = com_idade(_GPT["good"])
+        if velho:
+            velho["notice"] = "limite de consultas atingido, reusando a ultima leitura"
+            return velho
+
+    tok = codex_token()
+    if not tok:
+        return com_idade(_GPT["good"]) or {
+            "error": "nao achei credencial do ChatGPT. Faca login no Codex ou no Hermes nesta maquina."
+        }
+    conta = conta_do_token(tok)
+    hdr = {
+        "Authorization": f"Bearer {tok}",
+        "User-Agent": "codex-cli/0.60.0",
+        "chatgpt-account-id": conta.get("account_id") or "",
+    }
+    try:
+        r = urllib.request.Request("https://chatgpt.com/backend-api/codex/usage", headers=hdr)
+        with urllib.request.urlopen(r, timeout=20) as resp:
+            u = json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            _GPT["cooldown_until"] = agora + 600
+        elif e.code == 429:
+            _GPT["cooldown_until"] = agora + 300
+        save_gpt_cache()
+        velho = com_idade(_GPT["good"])
+        if velho:
+            velho["notice"] = f"consulta ao plano ChatGPT falhou ({e.code}), reusando a ultima leitura"
+            return velho
+        return {"error": f"nao consegui ler o uso do ChatGPT: HTTP {e.code}"}
+    except Exception as e:
+        velho = com_idade(_GPT["good"])
+        if velho:
+            velho["notice"] = "consulta ao plano ChatGPT falhou, reusando a ultima leitura"
+            return velho
+        return {"error": f"nao consegui ler o uso do ChatGPT: {e}"}
+
+    rl = u.get("rate_limit") or {}
+    out = {"limits": [], "error": None, "stale_s": 0, "notice": None}
+    for chave, rotulo, kind in (
+        ("primary_window", "Janela de 5 horas", "session"),
+        ("secondary_window", "Semana", "weekly_all"),
+    ):
+        w = rl.get(chave)
+        if not w:
+            continue
+        reset_at = w.get("reset_at")
+        iso = datetime.fromtimestamp(reset_at, timezone.utc).isoformat() if reset_at else None
+        out["limits"].append(
+            {
+                "kind": kind,
+                "label": rotulo,
+                "percent": float(w.get("used_percent") or 0),
+                "resets_at": iso,
+                "active": chave == "primary_window",
+            }
+        )
+    out["limit_reached"] = bool(rl.get("limit_reached"))
+    out["account"] = {
+        "email": u.get("email") or conta.get("email"),
+        "plan": u.get("plan_type") or conta.get("plan"),
+    }
+    creditos = u.get("credits") or {}
+    out["credits"] = {"has": bool(creditos.get("has_credits")), "balance": creditos.get("balance")}
+
+    _GPT["good"] = out
+    _GPT["good_at"] = agora
+    save_gpt_cache()
+    return out
+
+
+def gpt_cached():
+    now = time.time()
+    vendo = (now - _LAST_CLIENT["at"]) < 180
+    if _GPT["data"] is None or (vendo and now - _GPT["at"] > PLAN_TTL):
+        _GPT["data"] = fetch_gpt()
+        _GPT["at"] = now
+    return _GPT["data"]
+
+
 def brl(v):
     """Formata em dolar com separadores no padrao brasileiro."""
     if v >= 1000:
@@ -560,6 +753,42 @@ def rainmeter_text():
     return "\n".join(lines) + "\n"
 
 
+def rainmeter_gpt_text():
+    """Campos da skin do GPT. Mesmo padding de duas linhas da skin do Claude."""
+    d = payload_cached()
+    g = d.get("gpt") or {}
+    loc = d.get("gpt_local") or {}
+    sess = next((l for l in g.get("limits") or [] if l["kind"] == "session"), None)
+    week = next((l for l in g.get("limits") or [] if l["kind"] == "weekly_all"), None)
+
+    def hhmm(iso):
+        if not iso:
+            return "--"
+        try:
+            dt = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone()
+            return dt.strftime("%H:%M") if (dt - datetime.now().astimezone()).days < 1 else dt.strftime("%d/%m")
+        except Exception:
+            return "--"
+
+    lines = [
+        "pad=x",
+        "pad2=x",
+        f"sess={sess['percent']:.0f}" if sess else "sess=0",
+        f"sessreset=reseta {hhmm(sess['resets_at'])}" if sess else "sessreset=plano indisponivel agora",
+        f"week={week['percent']:.0f}" if week else "week=0",
+        f"weekreset=reseta {hhmm(week['resets_at'])}" if week else "weekreset=--",
+        f"today={loc.get('calls_today', 0)} chamadas",
+        f"w7={loc.get('calls_7d', 0)} em 7d",
+        f"stamp={datetime.fromtimestamp(d['generated_at']).strftime('%H:%M')}",
+    ]
+    serie = loc.get("series") or []
+    mx = max([x["calls"] for x in serie] + [1])
+    for i in range(1, 15):
+        v = serie[i - 1]["calls"] if i <= len(serie) else 0
+        lines.append(f"d{i}={v / mx * 100:.0f}")
+    return chr(10).join(lines) + chr(10)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -587,7 +816,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         route = self.path.split("?")[0].rstrip("/") or "/"
-        if route in ("/", "/widget", "/api/usage", "/api/rainmeter"):
+        if route in ("/", "/widget", "/api/usage", "/api/rainmeter", "/api/rainmeter-gpt"):
             _LAST_CLIENT["at"] = time.time()
         if route == "/":
             self._file("index.html", "text/html; charset=utf-8")
@@ -603,6 +832,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(rainmeter_text(), "text/plain; charset=utf-8")
             except Exception as e:
                 self._send(f"erro={e}\n", "text/plain; charset=utf-8", 500)
+        elif route == "/api/rainmeter-gpt":
+            try:
+                self._send(rainmeter_gpt_text(), "text/plain; charset=utf-8")
+            except Exception as e:
+                self._send(f"erro={e}" + chr(10), "text/plain; charset=utf-8", 500)
         elif route == "/api/health":
             self._send(
                 json.dumps({"ok": True, "app": "claude-spend", "dbs": [p for _, p in db_paths()]}),
@@ -674,6 +908,7 @@ def main():
         print(f"ja existe um Claude Spend em http://{args.host}:{args.port}, saindo", flush=True)
         return
     load_plan_cache()
+    load_gpt_cache()
     srv = Server((args.host, args.port), Handler)
     threading.Thread(target=widget_loop, daemon=True).start()
     print(f"Claude Spend rodando em http://{args.host}:{args.port}", flush=True)

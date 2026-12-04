@@ -88,6 +88,7 @@
   .smeta{font-size:11.5px;color:var(--mut)}
   .scost{font-weight:600}
 
+  .gpt{--accent:#10a37f}
   /* consumo do plano */
   .secTitle{font-size:11.5px;color:var(--mut);text-transform:uppercase;letter-spacing:.09em;margin:0 0 10px 2px}
   .lim{padding:14px 0}
@@ -119,6 +120,11 @@
   <section class="panel" id="planPanel" style="margin-bottom:22px">
     <div class="ptitle">Consumo do plano <span id="planSub"></span></div>
     <div id="planLimits"></div>
+  </section>
+
+  <section class="panel gpt" id="gptPanel" style="margin-bottom:22px">
+    <div class="ptitle">Consumo do plano ChatGPT <span id="gptSub"></span></div>
+    <div id="gptLimits"></div>
   </section>
 
   <div class="secTitle">Equivalente em API, para dimensionar o uso</div>
@@ -266,10 +272,10 @@ const emBreve = (iso) => {
   return `reseta em ${m}min`;
 };
 
-function renderPlan(p){
-  const box = document.getElementById("planLimits");
+function renderPlan(p, idBox, idSub){
+  const box = document.getElementById(idBox);
   if (!p || p.error || !(p.limits||[]).length){
-    document.getElementById("planSub").textContent = "";
+    document.getElementById(idSub).textContent = "";
     box.innerHTML = `<div class="limreset">Nao consegui ler o consumo do plano agora. ${p && p.error ? String(p.error).replace(/</g,"&lt;") : ""}</div>`;
     return;
   }
@@ -277,7 +283,7 @@ function renderPlan(p){
   const idade = p.stale_s > 90
     ? ` · leitura de ${Math.round(p.stale_s/60)} min atras`
     : "";
-  document.getElementById("planSub").textContent = (a
+  document.getElementById(idSub).textContent = (a
     ? `${a.org} · ${a.type === "claude_team" ? "Claude Team" : a.type} · ${a.email}`
     : "") + idade;
   box.innerHTML = p.limits.map(l=>{
@@ -296,8 +302,37 @@ function renderPlan(p){
   }).join("");
 }
 
+function renderGpt(g, loc){
+  const box = document.getElementById("gptLimits");
+  const sub = document.getElementById("gptSub");
+  if (!g || g.error || !(g.limits||[]).length){
+    sub.textContent = "";
+    box.innerHTML = `<div class="limreset">Nao consegui ler o consumo do ChatGPT agora. ${g && g.error ? String(g.error).replace(/</g,"&lt;") : ""}</div>`;
+    return;
+  }
+  const a = g.account || {};
+  const idade = g.stale_s > 90 ? ` · leitura de ${Math.round(g.stale_s/60)} min atras` : "";
+  const chamadas = loc ? ` · ${loc.calls_today} chamadas hoje, ${loc.calls_7d} em 7 dias` : "";
+  sub.textContent = `${a.plan ? "plano " + a.plan : ""}${a.email ? " · " + a.email : ""}${chamadas}${idade}`;
+  box.innerHTML = g.limits.map(l=>{
+    const pct = Math.max(0, Math.min(100, l.percent));
+    const cls = pct >= 85 ? "hot" : pct >= 60 ? "warn" : "";
+    return `
+      <div class="lim">
+        <div class="limtop">
+          <span class="limname">${l.label}</span>
+          ${l.active ? '<span class="badge">em uso</span>' : ''}
+          <span class="limreset">${emBreve(l.resets_at)}</span>
+          <span class="limpct num">${pct.toFixed(0)}%</span>
+        </div>
+        <div class="track"><div class="fill ${cls}" style="width:${pct}%"></div></div>
+      </div>`;
+  }).join("");
+}
+
 function render(d){
-  renderPlan(d.plan);
+  renderPlan(d.plan, "planLimits", "planSub");
+  renderGpt(d.gpt, d.gpt_local);
   const semHistorico = !d.totals.all;
   document.querySelectorAll(".secTitle, .headline, #chartPanel, #cols, #sessPanel")
     .forEach(el => el.style.display = semHistorico ? "none" : "");
@@ -365,7 +400,7 @@ function render(d){
      <br><b>Equivalente em API</b> e um calculo local sobre os tokens reais de cada chamada, usando a tabela
      de precos publica da Anthropic. Nao e cobranca: no plano Team o valor ja esta na assinatura.
      Serve para comparar dias, modelos e sessoes.
-     <br>Fontes: endpoint de uso da conta Anthropic e os bancos state.db do Hermes. Atualiza a cada 5 segundos.`;
+     <br>O plano ChatGPT nao expoe preco por token, entao ali o volume aparece em numero de chamadas, nao em dolar.<br>Fontes: endpoints de uso das contas Anthropic e OpenAI, e os bancos state.db do Hermes. Atualiza a cada 5 segundos.`;
 
   const dot = document.getElementById("dot");
   dot.classList.add("on");

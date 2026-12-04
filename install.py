@@ -5,7 +5,7 @@ Faz tudo que a maquina precisa, sem editar nada na mao:
 
   1. cria o atalho de inicializacao do Windows, que sobe o painel sem janela
   2. cria o atalho "Claude Spend" na area de trabalho
-  3. instala a skin do Rainmeter, se o Rainmeter estiver instalado
+  3. instala as skins do Rainmeter (Claude e ChatGPT), se houver Rainmeter
   4. sobe o servidor
 
 Uso:  python install.py          instala e inicia
@@ -161,12 +161,13 @@ def remover():
             print(f"  [ok] removido {url}")
     skins = pasta_skins_rainmeter()
     rm = rainmeter_exe()
-    if skins and os.path.isdir(os.path.join(skins, "ClaudeSpend")):
-        if rm:
-            subprocess.run([rm, "!DeactivateConfig", "ClaudeSpend"], check=False)
-            time.sleep(2)
-        shutil.rmtree(os.path.join(skins, "ClaudeSpend"), ignore_errors=True)
-        print("  [ok] skin removida")
+    for pasta in ("ClaudeSpend", "GptSpend"):
+        if skins and os.path.isdir(os.path.join(skins, pasta)):
+            if rm:
+                subprocess.run([rm, "!DeactivateConfig", pasta], check=False)
+                time.sleep(2)
+            shutil.rmtree(os.path.join(skins, pasta), ignore_errors=True)
+            print(f"  [ok] skin {pasta} removida")
     print("\nPara parar o painel agora: taskkill /F /IM pythonw.exe")
     return 0
 

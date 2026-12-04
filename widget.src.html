@@ -103,13 +103,24 @@ function render(d, live){
 
   const t = new Date(d.generated_at*1000).toLocaleTimeString("pt-BR");
   document.getElementById("dot").className = "dot" + (live?"":" off");
-  document.getElementById("stamp").textContent = live ? "ao vivo, "+t : "congelado em "+t;
+  modoAoVivo = live;
+  marcaDado = t;
   document.getElementById("warn").innerHTML = live
     ? "Os percentuais vem da sua conta Anthropic, o mesmo numero do comando /usage. Os valores em dolar sao o equivalente em API sobre os tokens reais: no plano Team eles ja estao dentro da assinatura."
     : "Servidor local parado, mostrando o ultimo retrato. Para voltar ao tempo real abra o atalho Claude Spend.";
 }
 
-let falhas = 0;
+let modoAoVivo = false, marcaDado = "--", falhas = 0;
+
+// relogio proprio: se estes segundos correrem, o card esta vivo;
+// se congelarem, o problema e o container e nao os dados
+setInterval(() => {
+  const agora = new Date().toLocaleTimeString("pt-BR");
+  document.getElementById("stamp").textContent = modoAoVivo
+    ? `ao vivo ${agora}`
+    : `modo arquivo, dado de ${marcaDado}, recarrega sozinho`;
+}, 1000);
+
 async function tick(){
   try{
     const r = await fetch(API,{cache:"no-store"});
@@ -119,7 +130,7 @@ async function tick(){
     // sem acesso direto ao servidor: o arquivo em disco e reescrito a cada 60s,
     // entao recarregar a pagina traz dados novos mesmo assim
     render(BOOT, false);
-    if (++falhas === 2) setTimeout(()=>location.reload(), 60000);
+    if (++falhas === 2) setTimeout(()=>location.reload(), 30000);
   }
 }
 tick(); setInterval(tick, 5000);
